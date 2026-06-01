@@ -66,7 +66,10 @@ def build_dashboard_html():
     results_rows = ""
     for i, row in enumerate(reversed(stats["results"]), start=1):
         count_val = row.get("product_count", "")
-        count_display = count_val if count_val != "" else "N/A"
+        if count_val != "":
+            count_display = f"{count_val}"
+        else:
+            count_display = '<span class="badge missing">N/A</span>'
         results_rows += (
             f"<tr>"
             f"<td>{i}</td>"
@@ -168,6 +171,7 @@ def build_dashboard_html():
   .badge.found {{ background: #d4edda; color: #155724; }}
   .badge.not-found {{ background: #f8d7da; color: #721c24; }}
   .badge.no-results {{ background: #fff3cd; color: #856404; }}
+  .badge.missing {{ background: #fce4ec; color: #880e4f; }}
   .refresh {{ margin-bottom: 20px; }}
   .refresh button {{
     background: #1a73e8; color: #fff; border: none; padding: 10px 18px;
