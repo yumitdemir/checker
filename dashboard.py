@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 INPUT_CSV = "dsers-reviews-shortlist(dsers-reviews-5338).csv"
 OUTPUT_CSV = "shopify_sites.csv"
 PROGRESS_CSV = "progress.csv"
-MANY_PRODUCTS_THRESHOLD = 40  # <-- change this to adjust the "many products" filter
+MANY_PRODUCTS_THRESHOLD = 25  # <-- change this to adjust the "many products" filter
 
 
 def load_csv_as_dicts(filepath):

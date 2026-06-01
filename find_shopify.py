@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import random
 import sys
 import time
 from datetime import datetime
@@ -19,25 +20,7 @@ PROGRESS_CSV = "progress.csv"
 MAX_URLS_TO_CHECK = 4
 PAGE_VISIT_TIMEOUT_MS = 15_000
 DELAY_BETWEEN_VISITS_S = 1.5
-DELAY_BETWEEN_SEARCHES_S = 2.0
-DELAY_BETWEEN_STORES_S = 1.0
-
-# Headers used for Startpage search
-SEARCH_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept": (
-        "text/html,application/xhtml+xml,application/xml;q=0.9,"
-        "image/avif,image/webp,*/*;q=0.8"
-    ),
-    "Accept-Language": "en-US,en;q=0.5",
-    "Accept-Encoding": "gzip, deflate, br",
-    "DNT": "1",
-    "Connection": "keep-alive",
-}
+DELAY_BETWEEN_STORES_S = 2.5
 
 # Domains we want to skip because they are not real store homepages
 SKIP_DOMAINS = {
@@ -64,8 +47,6 @@ SKIP_DOMAINS = {
 def should_skip_url(url):
     """Return True if the URL belongs to a domain we want to ignore."""
     domain = get_domain(url)
-    # Also skip if the URL path suggests it's not a homepage/product page
-    # by checking if domain itself is in the skip list
     for skip in SKIP_DOMAINS:
         if skip in domain:
             return True
@@ -120,7 +101,7 @@ def save_result_row(
                 google_ads_lib,
                 meta_ads_lib,
                 trustpilot_url,
-                product_count,
+                product_count if product_count is not None else "",
             ]
         )
 
@@ -136,37 +117,97 @@ def get_domain(url):
 
 
 def count_shopify_products(domain):
-    """Fetch /collections/all/products.json and return product count."""
-    try:
-        url = f"https://{domain}/collections/all/products.json"
-        resp = requests.get(url, headers=SEARCH_HEADERS, timeout=15)
-        if resp.status_code != 200:
-            return None
-        data = resp.json()
-        products = data.get("products", [])
-        return len(products)
-    except Exception:
-        return None
+    """Fetch Shopify product count via storefront JSON.
+    Uses ?limit=250 and paginates up to 2 pages (500 products max) for accuracy.
+    Returns integer count, or None if unavailable.
+    """
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "application/json",
+    }
+    for path in ("/products.json", "/collections/all/products.json"):
+        total = 0
+        try:
+            for page in range(1, 3):  # max 2 pages = 500 products
+                url = f"https://{domain}{path}?limit=250&page={page}"
+                resp = requests.get(url, headers=headers, timeout=15)
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+                products = data.get("products", [])
+                if not isinstance(products, list):
+                    break
+                count = len(products)
+                total += count
+                if count < 250:
+                    return total
+            if total > 0:
+                return total
+        except Exception:
+            continue
+    return None
 
 
-def search_startpage(query, max_results=4):
-    """Return a list of result URLs from Startpage search."""
+def search_google(page, query, max_results=4):
+    """Use Playwright (visible browser) to search Google and return result URLs."""
     try:
-        url = f"https://www.startpage.com/sp/search?q={quote_plus(query)}"
-        resp = requests.get(url, headers=SEARCH_HEADERS, timeout=15)
-        resp.raise_for_status()
-        soup = BeautifulSoup(resp.text, "html.parser")
-        articles = soup.find_all("div", class_="result")
+        page.goto(
+            "https://www.google.com/", timeout=30000, wait_until="domcontentloaded"
+        )
+        page.wait_for_load_state("networkidle")
+        time.sleep(random.uniform(0.8, 1.5))
+
+        # Accept cookies if prompted (EU / cookie banner)
+        try:
+            cookie_btn = page.query_selector('button[aria-label*="Accept"]')
+            if cookie_btn:
+                cookie_btn.click()
+                time.sleep(0.5)
+        except Exception:
+            pass
+
+        # Find the search box (various selectors for robustness)
+        for sel in ('textarea[name="q"]', 'input[name="q"]', '[title="Search"]'):
+            try:
+                box = page.query_selector(sel)
+                if box:
+                    box.click()
+                    box.fill(query)
+                    break
+            except Exception:
+                continue
+        else:
+            print("    [Could not find Google search box]")
+            return []
+
+        page.press(sel, "Enter")
+        page.wait_for_load_state("networkidle")
+        time.sleep(random.uniform(1.0, 2.0))
+
+        # Extract organic result URLs
         urls = []
-        for art in articles[:max_results]:
-            a = art.find("a")
-            if a:
-                href = a.get("href")
+        for a in page.query_selector_all("a[jsname='UWckNb']"):
+            href = a.get_attribute("href")
+            if href and href.startswith("http"):
+                urls.append(href)
+                if len(urls) >= max_results:
+                    break
+
+        # Fallback selectors if the primary one misses
+        if not urls:
+            for a in page.query_selector_all("#search a[href]"):
+                href = a.get_attribute("href")
                 if href and href.startswith("http"):
                     urls.append(href)
+                    if len(urls) >= max_results:
+                        break
+
         return urls
     except Exception as e:
-        print(f"    [Startpage search error: {e}]")
+        print(f"    [Google search error: {e}]")
         return []
 
 
@@ -174,7 +215,6 @@ def page_contains_shopify(page, url):
     """Visit a URL with Playwright and return True if HTML contains 'shopify'."""
     try:
         page.goto(url, timeout=PAGE_VISIT_TIMEOUT_MS, wait_until="domcontentloaded")
-        # Small extra wait for any JS-rendered content
         time.sleep(1)
         html_content = page.content().lower()
         return "shopify" in html_content
@@ -226,21 +266,26 @@ def main():
         return
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
+        # VISIBLE browser with persistent context (saves cookies/login across runs)
+        user_data_dir = os.path.join(os.path.dirname(__file__), "playwright_data")
+        context = p.chromium.launch_persistent_context(
+            user_data_dir,
+            headless=False,
             user_agent=(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
                 "Chrome/120.0.0.0 Safari/537.36"
-            )
+            ),
+            viewport={"width": 1280, "height": 800},
+            args=["--disable-blink-features=AutomationControlled"],
         )
         page = context.new_page()
 
         try:
             for idx, store_name in enumerate(remaining, start=1):
                 print(f"[{idx}/{len(remaining)}] Searching: '{store_name}'")
-                urls = search_startpage(store_name, max_results=MAX_URLS_TO_CHECK)
-                time.sleep(DELAY_BETWEEN_SEARCHES_S)
+                urls = search_google(page, store_name, max_results=MAX_URLS_TO_CHECK)
+                time.sleep(random.uniform(1.5, 3.0))
 
                 if not urls:
                     print("    No search results found. Skipping.")
@@ -286,7 +331,6 @@ def main():
                 time.sleep(DELAY_BETWEEN_STORES_S)
         finally:
             context.close()
-            browser.close()
 
     print("-" * 60)
     print("Done. Check:")
