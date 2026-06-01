@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 INPUT_CSV = "dsers-reviews-shortlist(dsers-reviews-5338).csv"
 OUTPUT_CSV = "shopify_sites.csv"
 PROGRESS_CSV = "progress.csv"
+MANY_PRODUCTS_THRESHOLD = 40  # <-- change this to adjust the "many products" filter
 
 
 def load_csv_as_dicts(filepath):
@@ -44,7 +45,7 @@ def get_stats():
     for row in results:
         try:
             count = int(row.get("product_count", ""))
-            if count > 40:
+            if count > MANY_PRODUCTS_THRESHOLD:
                 many_products.append(row)
         except (ValueError, TypeError):
             pass
@@ -99,7 +100,7 @@ def build_dashboard_html():
             f"</tr>"
         )
     if not many_rows:
-        many_rows = '<tr><td colspan="7" style="text-align:center;color:#888;">No stores with >40 products yet.</td></tr>'
+        many_rows = f'<tr><td colspan="7" style="text-align:center;color:#888;">No stores with >{MANY_PRODUCTS_THRESHOLD} products yet.</td></tr>'
 
     progress_rows = ""
     for i, row in enumerate(reversed(stats["progress"]), start=1):
@@ -234,7 +235,7 @@ def build_dashboard_html():
 </div>
 
 <div class="section">
-  <h2>Stores with Many Products ({len(stats["many_products"])})</h2>
+  <h2>Stores with Many Products ({len(stats["many_products"])}) — threshold >{MANY_PRODUCTS_THRESHOLD}</h2>
   <button class="toggle-btn" onclick="toggleMany()">Toggle View</button>
   <div id="many-products" class="hidden">
     <div style="overflow-x:auto;">
