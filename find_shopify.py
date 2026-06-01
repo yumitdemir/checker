@@ -1,4 +1,5 @@
 import csv
+import json
 import os
 import sys
 import time
@@ -95,7 +96,7 @@ def save_progress_row(store_name, status):
 
 
 def save_result_row(
-    store_name, website_url, google_ads_lib, meta_ads_lib, trustpilot_url
+    store_name, website_url, google_ads_lib, meta_ads_lib, trustpilot_url, product_count
 ):
     """Append a result row to the output file."""
     exists = os.path.exists(OUTPUT_CSV)
@@ -109,10 +110,18 @@ def save_result_row(
                     "google_ads_lib",
                     "meta_ads_lib",
                     "trustpilot_url",
+                    "product_count",
                 ]
             )
         writer.writerow(
-            [store_name, website_url, google_ads_lib, meta_ads_lib, trustpilot_url]
+            [
+                store_name,
+                website_url,
+                google_ads_lib,
+                meta_ads_lib,
+                trustpilot_url,
+                product_count,
+            ]
         )
 
 
@@ -124,6 +133,20 @@ def get_domain(url):
     if netloc.startswith("www."):
         netloc = netloc[4:]
     return netloc
+
+
+def count_shopify_products(domain):
+    """Fetch /collections/all/products.json and return product count."""
+    try:
+        url = f"https://{domain}/collections/all/products.json"
+        resp = requests.get(url, headers=SEARCH_HEADERS, timeout=15)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        products = data.get("products", [])
+        return len(products)
+    except Exception:
+        return None
 
 
 def search_startpage(query, max_results=4):
@@ -236,8 +259,20 @@ def main():
                         google_ads, meta_ads, trustpilot = build_ads_urls(
                             store_name, url
                         )
+                        domain = get_domain(url)
+                        print(f"      -> Checking product count for {domain}...")
+                        product_count = count_shopify_products(domain)
+                        if product_count is not None:
+                            print(f"      -> Products: {product_count}")
+                        else:
+                            print(f"      -> Could not fetch product count")
                         save_result_row(
-                            store_name, url, google_ads, meta_ads, trustpilot
+                            store_name,
+                            url,
+                            google_ads,
+                            meta_ads,
+                            trustpilot,
+                            product_count,
                         )
                         save_progress_row(store_name, "shopify_found")
                         found = True

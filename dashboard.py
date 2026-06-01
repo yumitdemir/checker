@@ -39,6 +39,16 @@ def get_stats():
     processed = len(progress)
     found = len(results)
     remaining = max(0, total - processed)
+
+    many_products = []
+    for row in results:
+        try:
+            count = int(row.get("product_count", ""))
+            if count > 40:
+                many_products.append(row)
+        except (ValueError, TypeError):
+            pass
+
     return {
         "total": total,
         "processed": processed,
@@ -46,6 +56,7 @@ def get_stats():
         "remaining": remaining,
         "progress": progress,
         "results": results,
+        "many_products": many_products,
     }
 
 
@@ -54,18 +65,38 @@ def build_dashboard_html():
 
     results_rows = ""
     for i, row in enumerate(reversed(stats["results"]), start=1):
+        count_val = row.get("product_count", "")
+        count_display = count_val if count_val != "" else "N/A"
         results_rows += (
             f"<tr>"
             f"<td>{i}</td>"
             f"<td>{row.get('store_name', '')}</td>"
             f"<td class='truncate'><a href='{row.get('website_url', '')}' target='_blank'>{row.get('website_url', '')}</a></td>"
+            f"<td>{count_display}</td>"
             f"<td><a href='{row.get('google_ads_lib', '')}' target='_blank'>Google Ads</a></td>"
             f"<td><a href='{row.get('meta_ads_lib', '')}' target='_blank'>Meta Ads</a></td>"
             f"<td><a href='{row.get('trustpilot_url', '')}' target='_blank'>Trustpilot</a></td>"
             f"</tr>"
         )
     if not results_rows:
-        results_rows = '<tr><td colspan="6" style="text-align:center;color:#888;">No Shopify sites found yet.</td></tr>'
+        results_rows = '<tr><td colspan="7" style="text-align:center;color:#888;">No Shopify sites found yet.</td></tr>'
+
+    many_rows = ""
+    for i, row in enumerate(reversed(stats["many_products"]), start=1):
+        count_val = row.get("product_count", "")
+        many_rows += (
+            f"<tr>"
+            f"<td>{i}</td>"
+            f"<td>{row.get('store_name', '')}</td>"
+            f"<td class='truncate'><a href='{row.get('website_url', '')}' target='_blank'>{row.get('website_url', '')}</a></td>"
+            f"<td><strong>{count_val}</strong></td>"
+            f"<td><a href='{row.get('google_ads_lib', '')}' target='_blank'>Google Ads</a></td>"
+            f"<td><a href='{row.get('meta_ads_lib', '')}' target='_blank'>Meta Ads</a></td>"
+            f"<td><a href='{row.get('trustpilot_url', '')}' target='_blank'>Trustpilot</a></td>"
+            f"</tr>"
+        )
+    if not many_rows:
+        many_rows = '<tr><td colspan="7" style="text-align:center;color:#888;">No stores with >40 products yet.</td></tr>'
 
     progress_rows = ""
     for i, row in enumerate(reversed(stats["progress"]), start=1):
@@ -129,6 +160,8 @@ def build_dashboard_html():
   tr:hover {{ background: #fafafa; }}
   a {{ color: #1a73e8; text-decoration: none; }}
   a:hover {{ text-decoration: underline; }}
+  a.visited {{ color: #888 !important; text-decoration: line-through !important; opacity: 0.6; }}
+  a.visited:hover {{ color: #555 !important; }}
   .section {{ margin-bottom: 32px; }}
   .section h2 {{ font-size: 1.1rem; margin-bottom: 10px; color: #333; }}
   .badge {{ display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; }}
@@ -142,8 +175,12 @@ def build_dashboard_html():
   }}
   .refresh button:hover {{ background: #1557b0; }}
   .truncate {{ max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-  a.visited {{ color: #888 !important; text-decoration: line-through !important; opacity: 0.6; }}
-  a.visited:hover {{ color: #555 !important; }}
+  .toggle-btn {{
+    background: #fff; color: #1a73e8; border: 1px solid #1a73e8; padding: 8px 14px;
+    border-radius: 6px; font-size: 0.9rem; cursor: pointer; margin-bottom: 10px;
+  }}
+  .toggle-btn:hover {{ background: #1a73e8; color: #fff; }}
+  .hidden {{ display: none; }}
 </style>
 <meta http-equiv="refresh" content="10">
 </head>
@@ -179,6 +216,7 @@ def build_dashboard_html():
           <th>#</th>
           <th>Store Name</th>
           <th>Website</th>
+          <th>Products</th>
           <th>Google Ads</th>
           <th>Meta Ads</th>
           <th>Trustpilot</th>
@@ -188,6 +226,31 @@ def build_dashboard_html():
         {results_rows}
       </tbody>
     </table>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Stores with Many Products ({len(stats["many_products"])})</h2>
+  <button class="toggle-btn" onclick="toggleMany()">Toggle View</button>
+  <div id="many-products" class="hidden">
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Store Name</th>
+            <th>Website</th>
+            <th>Product Count</th>
+            <th>Google Ads</th>
+            <th>Meta Ads</th>
+            <th>Trustpilot</th>
+          </tr>
+        </thead>
+        <tbody>
+          {many_rows}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 
@@ -240,6 +303,10 @@ def build_dashboard_html():
       }}
     }});
   }})();
+  function toggleMany() {{
+    const el = document.getElementById('many-products');
+    el.classList.toggle('hidden');
+  }}
 </script>
 
 </body>
