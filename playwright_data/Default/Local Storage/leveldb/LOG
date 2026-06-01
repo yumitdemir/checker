@@ -1,8 +1,0 @@
-2026/06/01-20:40:17.410 3c2ef7a Creating DB /Users/yumitdemir/Desktop/reviewsdata/playwright_data/Default/Local Storage/leveldb since it was missing.
-2026/06/01-20:40:17.416 3c2ef7a Reusing MANIFEST /Users/yumitdemir/Desktop/reviewsdata/playwright_data/Default/Local Storage/leveldb/MANIFEST-000001
-2026/06/01-20:41:17.421 3c2ef80 Level-0 table #5: started
-2026/06/01-20:41:17.427 3c2ef80 Level-0 table #5: 53356 bytes OK
-2026/06/01-20:41:17.433 3c2ef80 Delete type=0 #3
-2026/06/01-20:42:14.604 3c2ef80 Level-0 table #7: started
-2026/06/01-20:42:14.610 3c2ef80 Level-0 table #7: 43846 bytes OK
-2026/06/01-20:42:14.612 3c2ef80 Delete type=0 #4
