@@ -41,14 +41,17 @@ def get_stats():
     found = len(results)
     remaining = max(0, total - processed)
 
+    small_products = []
     many_products = []
     for row in results:
         try:
             count = int(row.get("product_count", ""))
             if count > MANY_PRODUCTS_THRESHOLD:
                 many_products.append(row)
+            else:
+                small_products.append(row)
         except (ValueError, TypeError):
-            pass
+            small_products.append(row)
 
     return {
         "total": total,
@@ -57,6 +60,7 @@ def get_stats():
         "remaining": remaining,
         "progress": progress,
         "results": results,
+        "small_products": small_products,
         "many_products": many_products,
     }
 
@@ -64,15 +68,17 @@ def get_stats():
 def build_dashboard_html():
     stats = get_stats()
 
-    results_rows = ""
-    for i, row in enumerate(reversed(stats["results"]), start=1):
+    small_rows = ""
+    for i, row in enumerate(reversed(stats["small_products"]), start=1):
         count_val = row.get("product_count", "")
         if count_val != "":
             count_display = f"{count_val}"
         else:
             count_display = '<span class="badge missing">N/A</span>'
-        results_rows += (
-            f"<tr>"
+        store_key = row.get("store_name", "").replace("'", "\\'")
+        small_rows += (
+            f'<tr data-store="{store_key}">'
+            f'<td><input type="checkbox" class="store-check" data-store="{store_key}"></td>'
             f"<td>{i}</td>"
             f"<td>{row.get('store_name', '')}</td>"
             f"<td class='truncate'><a href='{row.get('website_url', '')}' target='_blank'>{row.get('website_url', '')}</a></td>"
@@ -82,14 +88,16 @@ def build_dashboard_html():
             f"<td><a href='{row.get('trustpilot_url', '')}' target='_blank'>Trustpilot</a></td>"
             f"</tr>"
         )
-    if not results_rows:
-        results_rows = '<tr><td colspan="7" style="text-align:center;color:#888;">No Shopify sites found yet.</td></tr>'
+    if not small_rows:
+        small_rows = '<tr><td colspan="8" style="text-align:center;color:#888;">No Shopify sites with <= 25 products yet.</td></tr>'
 
     many_rows = ""
     for i, row in enumerate(reversed(stats["many_products"]), start=1):
         count_val = row.get("product_count", "")
+        store_key = row.get("store_name", "").replace("'", "\\'")
         many_rows += (
-            f"<tr>"
+            f'<tr data-store="{store_key}">'
+            f'<td><input type="checkbox" class="store-check" data-store="{store_key}"></td>'
             f"<td>{i}</td>"
             f"<td>{row.get('store_name', '')}</td>"
             f"<td class='truncate'><a href='{row.get('website_url', '')}' target='_blank'>{row.get('website_url', '')}</a></td>"
@@ -100,7 +108,7 @@ def build_dashboard_html():
             f"</tr>"
         )
     if not many_rows:
-        many_rows = f'<tr><td colspan="7" style="text-align:center;color:#888;">No stores with >{MANY_PRODUCTS_THRESHOLD} products yet.</td></tr>'
+        many_rows = '<tr><td colspan="8" style="text-align:center;color:#888;">No stores with >25 products yet.</td></tr>'
 
     progress_rows = ""
     for i, row in enumerate(reversed(stats["progress"]), start=1):
@@ -186,6 +194,15 @@ def build_dashboard_html():
   }}
   .toggle-btn:hover {{ background: #1a73e8; color: #fff; }}
   .hidden {{ display: none; }}
+  input[type="checkbox"] {{
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    accent-color: #1a73e8;
+  }}
+  tr.checked-good td {{
+    background-color: #e8f5e9 !important;
+  }}
 </style>
 <meta http-equiv="refresh" content="10">
 </head>
@@ -213,11 +230,12 @@ def build_dashboard_html():
 </div>
 
 <div class="section">
-  <h2>Found Shopify Sites ({stats["found"]})</h2>
+  <h2>Found Shopify Sites ({len(stats["small_products"])})</h2>
   <div style="overflow-x:auto;">
     <table>
       <thead>
         <tr>
+          <th><input type="checkbox" id="toggle-all-small" title="Toggle all"></th>
           <th>#</th>
           <th>Store Name</th>
           <th>Website</th>
@@ -228,7 +246,7 @@ def build_dashboard_html():
         </tr>
       </thead>
       <tbody>
-        {results_rows}
+        {small_rows}
       </tbody>
     </table>
   </div>
@@ -242,6 +260,7 @@ def build_dashboard_html():
       <table>
         <thead>
           <tr>
+            <th><input type="checkbox" id="toggle-all-many" title="Toggle all"></th>
             <th>#</th>
             <th>Store Name</th>
             <th>Website</th>
@@ -261,20 +280,23 @@ def build_dashboard_html():
 
 <div class="section">
   <h2>Progress Log ({stats["processed"]})</h2>
-  <div style="overflow-x:auto;">
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Store Name</th>
-          <th>Status</th>
-          <th>Processed At</th>
-        </tr>
-      </thead>
-      <tbody>
-        {progress_rows}
-      </tbody>
-    </table>
+  <button class="toggle-btn" onclick="toggleProgress()">Toggle View</button>
+  <div id="progress-log" class="hidden">
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Store Name</th>
+            <th>Status</th>
+            <th>Processed At</th>
+          </tr>
+        </thead>
+        <tbody>
+          {progress_rows}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 
@@ -312,6 +334,87 @@ def build_dashboard_html():
     const el = document.getElementById('many-products');
     el.classList.toggle('hidden');
   }}
+  function toggleProgress() {{
+    const el = document.getElementById('progress-log');
+    el.classList.toggle('hidden');
+  }}
+
+  // Checkbox tracking for "good" stores
+  (function() {{
+    const CHECK_KEY = 'good_stores_v1';
+    function getChecked() {{
+      try {{ return new Set(JSON.parse(localStorage.getItem(CHECK_KEY) || '[]')); }} catch(e) {{ return new Set(); }}
+    }}
+    function saveChecked(set) {{
+      try {{ localStorage.setItem(CHECK_KEY, JSON.stringify(Array.from(set))); }} catch(e) {{}}
+    }}
+
+    function applyCheckboxes() {{
+      const checked = getChecked();
+      document.querySelectorAll('.store-check').forEach(function(cb) {{
+        const store = cb.getAttribute('data-store');
+        cb.checked = checked.has(store);
+        const tr = cb.closest('tr');
+        if (tr) {{
+          if (cb.checked) tr.classList.add('checked-good');
+          else tr.classList.remove('checked-good');
+        }}
+      }});
+    }}
+
+    document.body.addEventListener('change', function(e) {{
+      if (e.target.classList.contains('store-check')) {{
+        const store = e.target.getAttribute('data-store');
+        const checked = getChecked();
+        if (e.target.checked) checked.add(store);
+        else checked.delete(store);
+        saveChecked(checked);
+        const tr = e.target.closest('tr');
+        if (tr) {{
+          if (e.target.checked) tr.classList.add('checked-good');
+          else tr.classList.remove('checked-good');
+        }}
+      }}
+
+      // Toggle-all for small products
+      if (e.target.id === 'toggle-all-small') {{
+        const checked = e.target.checked;
+        const set = getChecked();
+        document.querySelectorAll('.section:nth-of-type(2) .store-check').forEach(function(cb) {{
+          cb.checked = checked;
+          const store = cb.getAttribute('data-store');
+          if (checked) set.add(store);
+          else set.delete(store);
+          const tr = cb.closest('tr');
+          if (tr) {{
+            if (checked) tr.classList.add('checked-good');
+            else tr.classList.remove('checked-good');
+          }}
+        }});
+        saveChecked(set);
+      }}
+
+      // Toggle-all for many products
+      if (e.target.id === 'toggle-all-many') {{
+        const checked = e.target.checked;
+        const set = getChecked();
+        document.querySelectorAll('#many-products .store-check').forEach(function(cb) {{
+          cb.checked = checked;
+          const store = cb.getAttribute('data-store');
+          if (checked) set.add(store);
+          else set.delete(store);
+          const tr = cb.closest('tr');
+          if (tr) {{
+            if (checked) tr.classList.add('checked-good');
+            else tr.classList.remove('checked-good');
+          }}
+        }});
+        saveChecked(set);
+      }}
+    }});
+
+    applyCheckboxes();
+  }})();
 </script>
 
 </body>
