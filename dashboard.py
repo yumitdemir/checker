@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""
+Simple local dashboard for the Shopify finder.
+Run: python3 dashboard.py
+Then open http://localhost:8080 in your browser.
+"""
+
+import csv
+import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+
+INPUT_CSV = "dsers-reviews-shortlist(dsers-reviews-5338).csv"
+OUTPUT_CSV = "shopify_sites.csv"
+PROGRESS_CSV = "progress.csv"
+
+
+def load_csv_as_dicts(filepath):
+    if not os.path.exists(filepath):
+        return []
+    with open(filepath, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        return list(reader)
+
+
+def get_stats():
+    total = 0
+    if os.path.exists(INPUT_CSV):
+        try:
+            import pandas as pd
+
+            df = pd.read_csv(INPUT_CSV, encoding="latin1")
+            total = df["store_name"].dropna().astype(str).nunique()
+        except Exception:
+            pass
+
+    progress = load_csv_as_dicts(PROGRESS_CSV)
+    results = load_csv_as_dicts(OUTPUT_CSV)
+    processed = len(progress)
+    found = len(results)
+    remaining = max(0, total - processed)
+    return {
+        "total": total,
+        "processed": processed,
+        "found": found,
+        "remaining": remaining,
+        "progress": progress,
+        "results": results,
+    }
+
+
+def build_dashboard_html():
+    stats = get_stats()
+
+    results_rows = ""
+    for i, row in enumerate(reversed(stats["results"]), start=1):
+        results_rows += (
+            f"<tr>"
+            f"<td>{i}</td>"
+            f"<td>{row.get('store_name', '')}</td>"
+            f"<td class='truncate'><a href='{row.get('website_url', '')}' target='_blank'>{row.get('website_url', '')}</a></td>"
+            f"<td><a href='{row.get('google_ads_lib', '')}' target='_blank'>Google Ads</a></td>"
+            f"<td><a href='{row.get('meta_ads_lib', '')}' target='_blank'>Meta Ads</a></td>"
+            f"<td><a href='{row.get('trustpilot_url', '')}' target='_blank'>Trustpilot</a></td>"
+            f"</tr>"
+        )
+    if not results_rows:
+        results_rows = '<tr><td colspan="6" style="text-align:center;color:#888;">No Shopify sites found yet.</td></tr>'
+
+    progress_rows = ""
+    for i, row in enumerate(reversed(stats["progress"]), start=1):
+        status = row.get("status", "")
+        if status == "shopify_found":
+            badge = '<span class="badge found">Found</span>'
+        elif status == "not_found":
+            badge = '<span class="badge not-found">Not Found</span>'
+        elif status == "no_search_results":
+            badge = '<span class="badge no-results">No Results</span>'
+        else:
+            badge = f'<span class="badge">{status}</span>'
+        progress_rows += (
+            f"<tr>"
+            f"<td>{i}</td>"
+            f"<td>{row.get('store_name', '')}</td>"
+            f"<td>{badge}</td>"
+            f"<td>{row.get('processed_at', '')}</td>"
+            f"</tr>"
+        )
+    if not progress_rows:
+        progress_rows = '<tr><td colspan="4" style="text-align:center;color:#888;">No progress data yet.</td></tr>'
+
+    html = f"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shopify Finder Dashboard</title>
+<style>
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: #f4f6f8;
+    color: #1a1a1a;
+    margin: 0;
+    padding: 20px;
+  }}
+  h1 {{ margin-top: 0; font-size: 1.5rem; }}
+  .grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }}
+  .card {{
+    background: #fff;
+    border-radius: 10px;
+    padding: 18px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }}
+  .card .label {{ font-size: 0.85rem; color: #666; text-transform: uppercase; letter-spacing: 0.5px; }}
+  .card .value {{ font-size: 1.8rem; font-weight: 700; margin-top: 6px; }}
+  .card.found .value {{ color: #27ae60; }}
+  .card.remaining .value {{ color: #e67e22; }}
+  .card.total .value {{ color: #2980b9; }}
+  .card.processed .value {{ color: #8e44ad; }}
+  table {{ width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }}
+  th, td {{ padding: 12px 14px; text-align: left; border-bottom: 1px solid #eee; font-size: 0.92rem; }}
+  th {{ background: #f8f9fb; font-weight: 600; color: #555; position: sticky; top: 0; }}
+  tr:hover {{ background: #fafafa; }}
+  a {{ color: #1a73e8; text-decoration: none; }}
+  a:hover {{ text-decoration: underline; }}
+  .section {{ margin-bottom: 32px; }}
+  .section h2 {{ font-size: 1.1rem; margin-bottom: 10px; color: #333; }}
+  .badge {{ display: inline-block; padding: 3px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; }}
+  .badge.found {{ background: #d4edda; color: #155724; }}
+  .badge.not-found {{ background: #f8d7da; color: #721c24; }}
+  .badge.no-results {{ background: #fff3cd; color: #856404; }}
+  .refresh {{ margin-bottom: 20px; }}
+  .refresh button {{
+    background: #1a73e8; color: #fff; border: none; padding: 10px 18px;
+    border-radius: 6px; font-size: 0.95rem; cursor: pointer;
+  }}
+  .refresh button:hover {{ background: #1557b0; }}
+  .truncate {{ max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+</style>
+<meta http-equiv="refresh" content="10">
+</head>
+<body>
+<h1>Shopify Finder Dashboard</h1>
+<div class="refresh"><button onclick="location.reload()">Refresh Data</button></div>
+
+<div class="grid">
+  <div class="card total">
+    <div class="label">Total Stores</div>
+    <div class="value">{stats["total"]}</div>
+  </div>
+  <div class="card processed">
+    <div class="label">Processed</div>
+    <div class="value">{stats["processed"]}</div>
+  </div>
+  <div class="card found">
+    <div class="label">Shopify Found</div>
+    <div class="value">{stats["found"]}</div>
+  </div>
+  <div class="card remaining">
+    <div class="label">Remaining</div>
+    <div class="value">{stats["remaining"]}</div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Found Shopify Sites ({stats["found"]})</h2>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Store Name</th>
+          <th>Website</th>
+          <th>Google Ads</th>
+          <th>Meta Ads</th>
+          <th>Trustpilot</th>
+        </tr>
+      </thead>
+      <tbody>
+        {results_rows}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Progress Log ({stats["processed"]})</h2>
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Store Name</th>
+          <th>Status</th>
+          <th>Processed At</th>
+        </tr>
+      </thead>
+      <tbody>
+        {progress_rows}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+</body>
+</html>
+"""
+    return html
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/" or path == "/index.html":
+            html = build_dashboard_html()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(html.encode("utf-8"))
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, format, *args):
+        pass  # suppress request logs for cleaner console
+
+
+if __name__ == "__main__":
+    port = 8080
+    server = HTTPServer(("", port), Handler)
+    print(f"Dashboard running at http://localhost:{port}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down.")
+        server.shutdown()
