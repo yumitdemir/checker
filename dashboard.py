@@ -142,6 +142,8 @@ def build_dashboard_html():
   }}
   .refresh button:hover {{ background: #1557b0; }}
   .truncate {{ max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  a.visited {{ color: #888 !important; text-decoration: line-through !important; opacity: 0.6; }}
+  a.visited:hover {{ color: #555 !important; }}
 </style>
 <meta http-equiv="refresh" content="10">
 </head>
@@ -207,6 +209,38 @@ def build_dashboard_html():
     </table>
   </div>
 </div>
+
+<script>
+  (function() {{
+    const key = 'visited_links_v1';
+    function getVisited() {{
+      try {{
+        const raw = localStorage.getItem(key);
+        return raw ? new Set(JSON.parse(raw)) : new Set();
+      }} catch (e) {{ return new Set(); }}
+    }}
+    function saveVisited(set) {{
+      try {{ localStorage.setItem(key, JSON.stringify(Array.from(set))); }} catch (e) {{}}
+    }}
+    document.body.addEventListener('click', function(e) {{
+      const a = e.target.closest('a');
+      if (!a) return;
+      const href = a.getAttribute('href');
+      if (!href || href.startsWith('#')) return;
+      const visited = getVisited();
+      visited.add(href);
+      saveVisited(visited);
+      a.classList.add('visited');
+    }});
+    const visited = getVisited();
+    document.querySelectorAll('a[href]').forEach(function(a) {{
+      const href = a.getAttribute('href');
+      if (visited.has(href)) {{
+        a.classList.add('visited');
+      }}
+    }});
+  }})();
+</script>
 
 </body>
 </html>
